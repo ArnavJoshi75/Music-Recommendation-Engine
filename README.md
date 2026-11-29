@@ -62,9 +62,9 @@ To train the model yourself, you must download the FMA metadata and audio files 
    ```
 
 3. **Install required dependencies:**
-   *(Ensure you install the equivalent packages: TensorFlow, librosa, pandas, numpy, scikit-learn, matplotlib, seaborn)*
+   *(Ensure you install the equivalent packages: TensorFlow, librosa, pandas, numpy, scikit-learn, matplotlib, seaborn, streamlit)*
    ```bash
-   pip install tensorflow librosa pandas numpy scikit-learn matplotlib seaborn
+   pip install tensorflow librosa pandas numpy scikit-learn matplotlib seaborn streamlit
    ```
 
 ---
@@ -100,4 +100,13 @@ python recommendation_engine/recommend.py "path/to/query/song.mp3"
 
 # Step 3: Visualize the Vector Space
 python recommendation_engine/visualize_vector_space.py
+```
+
+### 5. Running the Streamlit dashboard
+
+Launch the dark-mode web dashboard for drag-and-drop audio analysis and
+inline recommendation playback:
+
+```bash
+streamlit run app.py
 ```

@@ -6,6 +6,8 @@ from datetime import datetime
 
 import customtkinter as ctk
 import pygame
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.figure import Figure
 from tkinter import filedialog, messagebox
 
 # Import Machine Learning inference logic from our existing scripts
@@ -40,12 +42,24 @@ class AudioPlayer:
         self.current_file = None
 
     def play(self, file_path):
+        if not file_path or not os.path.isfile(file_path):
+            raise FileNotFoundError(f"Audio file not found: {file_path}")
+
         if self.current_file == file_path and pygame.mixer.music.get_busy():
             self.stop()
         else:
+            # Loading a new track replaces the mixer stream, preventing overlap.
             pygame.mixer.music.load(file_path)
             pygame.mixer.music.play()
             self.current_file = file_path
+
+    def pause(self):
+        if pygame.mixer.music.get_busy():
+            pygame.mixer.music.pause()
+
+    def resume(self):
+        if self.current_file:
+            pygame.mixer.music.unpause()
 
     def stop(self):
         pygame.mixer.music.stop()
@@ -71,6 +85,8 @@ class RecommendationApp(ctk.CTk):
         self.current_genre_probs = None
         self.genre_names = ['Electronic', 'Experimental', 'Folk', 'Hip-Hop', 'Instrumental', 'International', 'Pop', 'Rock']
         self.play_buttons = []
+        self.spectrogram_figure = None
+        self.spectrogram_canvas = None
         
         # Load ML Models asynchronously
         self.embeddings = None
@@ -96,9 +112,9 @@ class RecommendationApp(ctk.CTk):
         for btn, path in self.play_buttons:
             if btn.winfo_exists():
                 if is_playing and path == current_playing_file:
-                    btn.configure(text="⏸ Stop")
+                    btn.configure(text="■ Stop")
                 else:
-                    btn.configure(text="▶ Play")
+                    btn.configure(text="▶ Listen")
         
         self.after(100, self.poll_audio_state)
 
@@ -127,7 +143,7 @@ class RecommendationApp(ctk.CTk):
     def build_main_area(self):
         self.main_area = ctk.CTkFrame(self, fg_color="transparent")
         self.main_area.grid(row=0, column=1, sticky="nsew", padx=30, pady=30)
-        self.main_area.grid_rowconfigure(4, weight=1)
+        self.main_area.grid_rowconfigure(5, weight=1)
         self.main_area.grid_columnconfigure(0, weight=1)
         
         # Row 0: Header
@@ -148,22 +164,49 @@ class RecommendationApp(ctk.CTk):
         self.query_label.grid(row=0, column=0, padx=15, pady=10, sticky="w")
         
         self.play_query_btn = ctk.CTkButton(self.query_frame, text="▶ Play", width=120, state="disabled",
-                                            command=lambda: self.audio_player.play(self.current_query_path))
+                                            command=self.play_input)
         self.play_query_btn.grid(row=0, column=1, padx=15, pady=10, sticky="e")
         
-        # Row 3: Genre Stats Frame
+        # Row 3: Live Mel-spectrogram
+        self.spectrogram_frame = ctk.CTkFrame(self.main_area)
+        self.spectrogram_frame.grid(row=3, column=0, pady=(10, 0), sticky="ew")
+        self.spectrogram_frame.grid_columnconfigure(0, weight=1)
+        self.spectrogram_placeholder = ctk.CTkLabel(
+            self.spectrogram_frame,
+            text="The Mel-spectrogram will appear after a track is loaded.",
+            text_color="gray",
+        )
+        self.spectrogram_placeholder.grid(row=0, column=0, padx=15, pady=35)
+
+        # Row 4: Genre Stats Frame
         self.stats_frame = ctk.CTkFrame(self.main_area, fg_color="transparent")
-        self.stats_frame.grid(row=3, column=0, pady=(10, 0), sticky="ew")
+        self.stats_frame.grid(row=4, column=0, pady=(10, 0), sticky="ew")
         for i in range(4): self.stats_frame.grid_columnconfigure(i, weight=1)
         
-        # Row 4: Results Scroll Area
+        # Row 5: Results Scroll Area
         self.results_scroll = ctk.CTkScrollableFrame(self.main_area, fg_color="transparent")
-        self.results_scroll.grid(row=4, column=0, pady=(20,20), sticky="nsew")
+        self.results_scroll.grid(row=5, column=0, pady=(20,20), sticky="nsew")
         self.results_scroll.grid_columnconfigure(0, weight=1)
         
-        # Row 5: Actions Area
+        # Row 6: Global media controls and actions
         self.actions_frame = ctk.CTkFrame(self.main_area, fg_color="transparent")
-        self.actions_frame.grid(row=5, column=0, sticky="ew")
+        self.actions_frame.grid(row=6, column=0, sticky="ew")
+
+        self.play_input_btn = ctk.CTkButton(
+            self.actions_frame, text="▶ Play Input", width=120,
+            state="disabled", command=self.play_input
+        )
+        self.play_input_btn.pack(side="left", padx=(0, 8))
+        self.pause_btn = ctk.CTkButton(
+            self.actions_frame, text="Ⅱ Pause", width=100,
+            command=self.pause_audio
+        )
+        self.pause_btn.pack(side="left", padx=(0, 8))
+        self.stop_btn = ctk.CTkButton(
+            self.actions_frame, text="■ Stop", width=100,
+            command=self.stop_audio
+        )
+        self.stop_btn.pack(side="left", padx=(0, 20))
         
         self.save_btn = ctk.CTkButton(self.actions_frame, text="Save to History", state="disabled", command=self.save_run)
         self.save_btn.pack(side="left", padx=(0, 10))
@@ -171,6 +214,23 @@ class RecommendationApp(ctk.CTk):
         self.clear_btn = ctk.CTkButton(self.actions_frame, text="Clear", fg_color="transparent", border_width=2, 
                                        text_color=("gray10", "#DCE4EE"), command=self.clear_current)
         self.clear_btn.pack(side="left")
+
+    def _show_playback_error(self, error):
+        messagebox.showerror("Playback Error", str(error))
+
+    def play_input(self):
+        if not self.current_query_path:
+            return
+        try:
+            self.audio_player.play(self.current_query_path)
+        except (FileNotFoundError, pygame.error) as error:
+            self._show_playback_error(error)
+
+    def pause_audio(self):
+        self.audio_player.pause()
+
+    def stop_audio(self):
+        self.audio_player.stop()
 
     def upload_audio(self):
         file_path = filedialog.askopenfilename(filetypes=[("Audio Files", "*.mp3 *.wav")])
@@ -181,6 +241,7 @@ class RecommendationApp(ctk.CTk):
         self.current_query_path = file_path
         self.query_label.configure(text=f"Query: {os.path.basename(file_path)}")
         self.play_query_btn.configure(state="normal")
+        self.play_input_btn.configure(state="normal")
         self.play_buttons = [(self.play_query_btn, self.current_query_path)]
         
         self.upload_btn.configure(text="Extracting Audio Features & Predicting Genre...", state="disabled")
@@ -216,22 +277,26 @@ class RecommendationApp(ctk.CTk):
                 })
                 if len(results) >= 5: break
                 
-            self.after(0, self.display_results, results, False, genre_probs.tolist())
+            self.after(0, self.display_results, results, False, genre_probs.tolist(), spectrogram)
             
         except Exception as e:
             self.after(0, lambda: messagebox.showerror("Inference Error", str(e)))
             self.after(0, lambda: self.upload_btn.configure(text="Upload Query Track (.mp3 / .wav)", state="normal"))
 
-    def display_results(self, results, is_saved=False, genre_probs=None):
+    def display_results(self, results, is_saved=False, genre_probs=None, spectrogram=None):
         self.current_results = results
         self.current_genre_probs = genre_probs
         self.upload_btn.configure(text="Upload Query Track (.mp3 / .wav)", state="normal")
         self.play_buttons = [(self.play_query_btn, self.current_query_path)]
+        if self.current_query_path:
+            self.play_input_btn.configure(state="normal")
         
         if not is_saved:
             self.save_btn.configure(state="normal", text="Save to History")
         else:
             self.save_btn.configure(state="disabled", text="Saved!")
+
+        self.display_spectrogram(spectrogram)
 
         # --- Draw Genre Stats ---
         for child in self.stats_frame.winfo_children():
@@ -271,14 +336,50 @@ class RecommendationApp(ctk.CTk):
                                font=ctk.CTkFont(size=14, weight="bold"))
             lbl.grid(row=0, column=0, padx=20, pady=(15, 5), sticky="w")
             
-            play_btn = ctk.CTkButton(frame, text="▶ Play", width=100, 
-                                     command=lambda p=rec['path']: self.audio_player.play(p))
+            play_btn = ctk.CTkButton(
+                frame, text="▶ Listen", width=100,
+                command=lambda p=rec['path']: self.play_result(p)
+            )
             play_btn.grid(row=0, column=2, padx=20, pady=15, rowspan=2)
             self.play_buttons.append((play_btn, rec['path']))
             
             prog = ctk.CTkProgressBar(frame)
             prog.grid(row=1, column=0, columnspan=2, padx=20, pady=(0, 20), sticky="ew")
             prog.set(rec['similarity'])
+
+    def play_result(self, file_path):
+        try:
+            self.audio_player.play(file_path)
+        except (FileNotFoundError, pygame.error) as error:
+            self._show_playback_error(error)
+
+    def display_spectrogram(self, spectrogram):
+        if spectrogram is None:
+            return
+
+        if self.spectrogram_canvas is not None:
+            self.spectrogram_canvas.get_tk_widget().destroy()
+        if self.spectrogram_figure is not None:
+            self.spectrogram_figure.clear()
+
+        self.spectrogram_figure = Figure(figsize=(8, 2.2), dpi=100, facecolor="#212121")
+        axis = self.spectrogram_figure.add_subplot(111)
+        axis.imshow(spectrogram[0, :, :, 0].T, aspect="auto", origin="lower", cmap="magma")
+        axis.set_title("Live Mel-spectrogram", color="white")
+        axis.set_xlabel("Time", color="white")
+        axis.set_ylabel("Mel frequency", color="white")
+        axis.tick_params(colors="white")
+        for spine in axis.spines.values():
+            spine.set_color("#666666")
+        self.spectrogram_figure.tight_layout()
+
+        if self.spectrogram_placeholder.winfo_exists():
+            self.spectrogram_placeholder.destroy()
+        self.spectrogram_canvas = FigureCanvasTkAgg(
+            self.spectrogram_figure, master=self.spectrogram_frame
+        )
+        self.spectrogram_canvas.draw()
+        self.spectrogram_canvas.get_tk_widget().grid(row=0, column=0, sticky="ew")
 
     def save_run(self):
         if not self.current_query_path or not self.current_results: return
@@ -344,6 +445,7 @@ class RecommendationApp(ctk.CTk):
         self.current_query_path = data['query_path']
         self.query_label.configure(text=f"Query: {os.path.basename(self.current_query_path)}")
         self.play_query_btn.configure(state="normal")
+        self.play_input_btn.configure(state="normal")
         self.display_results(data['recommendations'], is_saved=True, genre_probs=data.get('genre_probs'))
 
     def delete_history(self, folder):
@@ -360,7 +462,22 @@ class RecommendationApp(ctk.CTk):
         self.play_buttons = []
         self.query_label.configure(text="No track selected")
         self.play_query_btn.configure(state="disabled")
+        self.play_input_btn.configure(state="disabled")
         self.save_btn.configure(state="disabled", text="Save to History")
+
+        if self.spectrogram_canvas is not None:
+            self.spectrogram_canvas.get_tk_widget().destroy()
+            self.spectrogram_canvas = None
+        if self.spectrogram_figure is not None:
+            self.spectrogram_figure.clear()
+            self.spectrogram_figure = None
+        if not self.spectrogram_placeholder.winfo_exists():
+            self.spectrogram_placeholder = ctk.CTkLabel(
+                self.spectrogram_frame,
+                text="The Mel-spectrogram will appear after a track is loaded.",
+                text_color="gray",
+            )
+            self.spectrogram_placeholder.grid(row=0, column=0, padx=15, pady=35)
         
         for child in self.stats_frame.winfo_children():
             child.destroy()
