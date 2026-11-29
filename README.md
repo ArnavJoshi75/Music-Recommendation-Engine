@@ -21,14 +21,19 @@ This repository contains an end-to-end Deep Learning pipeline for classifying mu
 ├── predict.py                        # Standalone script for running inference on new audio files
 ├── evaluate_models.py                # Generates Classification Reports and Confusion Matrices
 │
-└── recommendation_engine/            # Content-Based Audio Retrieval Module
+├── recommendation_engine/            # Content-Based Audio Retrieval Module
     ├── feature_extractor.py          # Modifies the CRNN into a "headless" embedding extractor
     ├── build_vector_db.py            # Converts audio datasets into a vector database (.npy)
     ├── recommend.py                  # Nearest-Neighbors script for finding similar songs
     └── visualize_vector_space.py     # Maps 64D embeddings into a 2D t-SNE scatter plot
+
+└── archive/legacy_mfcc/              # Preserved scripts from the older MFCC workflow
+    ├── music_genre.py
+    └── testData.py
 ```
 
 *(Note: Datasets, trained model weights `.keras`, and the virtual environment are excluded from this repository.)*
+Local legacy data artifacts (`my.dat` and the sample WAV) are also kept in this archive but remain git-ignored.
 
 ---
 
